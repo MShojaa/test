@@ -209,33 +209,93 @@ def make_scene():
     scene.frame_set(START)
     return scene
 
-def rgba_to_hex(mat):
-    if not mat or not mat.diffuse_color:
-        return "#AAB2B8"
-    c = mat.diffuse_color
-    return "#{:02X}{:02X}{:02X}".format(
-        max(0, min(255, round(c[0] * 255))),
-        max(0, min(255, round(c[1] * 255))),
-        max(0, min(255, round(c[2] * 255))),
-    )
-    
 def export_material(mat):
     """
     Export a supported Blender material to Lottie-compatible data.
+
+    Priority:
+    1. Node tree containing Gradient Texture → Color Ramp
+    2. Color Ramp alone
+    3. Principled BSDF unlinked Base Color
+    4. Legacy / viewport diffuse_color
     """
+    if not mat:
+        return {"type": "solid", "color": [0.67, 0.70, 0.72]}
 
-    # Inspect the material node tree.
-    # Find the Gradient Texture and Color Ramp.
-    # Extract gradient type, coordinates and color stops.
+    # --- 1. Node-based materials ---
+    if getattr(mat, "use_nodes", False) and mat.node_tree:
+        result = _parse_shader_node_tree(mat.node_tree)
+        if result is not None:
+            return result
 
+    # --- 2. Fallback to diffuse / viewport color ---
+    c = mat.diffuse_color
     return {
-        "type": "linear",
-        "colors": [
-            {"position": 0.0, "color": [0.79, 0.90, 0.97]},
-            {"position": 0.5, "color": [0.40, 0.61, 0.80]},
-            {"position": 1.0, "color": [0.19, 0.36, 0.57]}
-        ]
+        "type": "solid",
+        "color": [float(c[0]), float(c[1]), float(c[2])]
     }
+
+
+def _parse_shader_node_tree(node_tree):
+    """
+    Walk the shader node tree looking for Gradient Texture + Color Ramp
+    combinations (the most common way to create gradients in Blender).
+    """
+    nodes = node_tree.nodes
+
+    # Prefer Color Ramp nodes that are driven by a Gradient Texture
+    for ramp_node in nodes:
+        if ramp_node.type != "VALTORGB":
+            continue
+
+        gradient_node = None
+        fac_socket = ramp_node.inputs.get("Fac")
+        if fac_socket and fac_socket.is_linked:
+            from_node = fac_socket.links[0].from_node
+            if from_node.type == "TEX_GRADIENT":
+                gradient_node = from_node
+
+        # Extract color stops
+        stops = []
+        for elem in ramp_node.color_ramp.elements:
+            col = elem.color          # RGBA
+            stops.append({
+                "position": round(float(elem.position), 5),
+                "color": [
+                    round(float(col[0]), 5),
+                    round(float(col[1]), 5),
+                    round(float(col[2]), 5),
+                ],
+                # "alpha": round(float(col[3]), 5),   # optional
+            })
+        stops.sort(key=lambda s: s["position"])
+
+        # Map Blender gradient type → Lottie-friendly type
+        grad_type = "linear"
+        if gradient_node is not None:
+            gtype = gradient_node.gradient_type
+            if gtype in {"SPHERICAL", "QUADRATIC_SPHERE", "RADIAL"}:
+                grad_type = "radial"
+            # LINEAR / QUADRATIC / EASING / DIAGONAL → linear
+
+        return {
+            "type": grad_type,
+            "colors": stops,
+            "gradient_type_blender": getattr(gradient_node, "gradient_type", None),
+        }
+
+    # Fallback: unlinked Base Color on Principled BSDF
+    for node in nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            base = node.inputs.get("Base Color")
+            if base and not base.is_linked:
+                col = base.default_value
+                return {
+                    "type": "solid",
+                    "color": [float(col[0]), float(col[1]), float(col[2])]
+                }
+
+    return None
 
 def export_projected_frames(scene):
     cam = scene.camera
