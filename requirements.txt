@@ -1,0 +1,9 @@
+
+# Lottie JSON generation and manipulation
+lottie>=0.7.2
+
+# Image processing and preview generation
+Pillow>=10.0
+
+# Lottie rendering through rlottie
+rlottie-python>=1.3.8

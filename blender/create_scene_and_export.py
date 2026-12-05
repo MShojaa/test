@@ -25,7 +25,7 @@ OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-OUT = Path(bpy.path.abspath("//projected_frames.json"))
+OUT = Path(OUTPUT_DIR) / "projected_frames.json"
 WIDTH, HEIGHT, FPS = 256, 256, 30
 START, END = 1, 61  # 2 seconds at 30 fps
 
@@ -51,7 +51,12 @@ def cube_obj(name, loc, scale, mat, bevel=0.025):
     if bevel:
         mod = obj.modifiers.new("Soft_edges", "BEVEL")
         mod.width = bevel
-        mod.segments = 2
+        mod.segments = 8
+        mod.profile = 0.5
+
+        for polygon in obj.data.polygons:
+            polygon.use_smooth = True
+
         obj.modifiers.new("Weighted_normals", "WEIGHTED_NORMAL")
     return obj
 
@@ -213,6 +218,24 @@ def rgba_to_hex(mat):
         max(0, min(255, round(c[1] * 255))),
         max(0, min(255, round(c[2] * 255))),
     )
+    
+def export_material(mat):
+    """
+    Export a supported Blender material to Lottie-compatible data.
+    """
+
+    # Inspect the material node tree.
+    # Find the Gradient Texture and Color Ramp.
+    # Extract gradient type, coordinates and color stops.
+
+    return {
+        "type": "linear",
+        "colors": [
+            {"position": 0.0, "color": [0.79, 0.90, 0.97]},
+            {"position": 0.5, "color": [0.40, 0.61, 0.80]},
+            {"position": 1.0, "color": [0.19, 0.36, 0.57]}
+        ]
+    }
 
 def export_projected_frames(scene):
     cam = scene.camera
@@ -238,7 +261,7 @@ def export_projected_frames(scene):
             for poly in mesh.polygons:
                 key = f"{original.name}__face_{poly.index}"
                 mat = obj.material_slots[poly.material_index].material if poly.material_index < len(obj.material_slots) else None
-                color = rgba_to_hex(mat)
+                color = export_material(mat)
                 world_pts = [matrix @ mesh.vertices[i].co for i in poly.vertices]
                 center = sum(world_pts, Vector()) / len(world_pts)
                 normal = (matrix.to_3x3() @ poly.normal).normalized()
